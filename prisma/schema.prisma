@@ -1,0 +1,347 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "./generated"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+
+// ─────────────────────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────────────────────
+
+enum EnglishLevel {
+  A2
+  B1
+  B2
+  C1
+  C2
+}
+
+enum LearningGoal {
+  BUSINESS
+  IELTS_TOEFL
+  TRAVEL
+  DAILY_CONVERSATION
+  ACADEMIC
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+}
+
+enum VocabStatus {
+  NEW
+  LEARNING
+  REVIEW
+  MASTERED
+}
+
+// ✅ Thêm enum — thay cho String? tùy tiện trong VocabularyWord
+enum VocabSource {
+  LESSON
+  CHAT
+  MANUAL
+}
+
+enum Skill {
+  SPEAKING
+  LISTENING
+  GRAMMAR
+  VOCABULARY
+  WRITING
+}
+
+enum SubmissionType {
+  GENERAL_ESSAY
+  IELTS_TASK2
+  BUSINESS_EMAIL
+  ACADEMIC_REPORT
+  COVER_LETTER
+}
+
+// ─────────────────────────────────────────────────────────────
+// USER
+// ─────────────────────────────────────────────────────────────
+
+model User {
+  id             String       @id @db.Uuid
+  email          String       @unique
+  name           String
+  avatarUrl      String?      @map("avatar_url")
+  bio            String?
+  timezone       String?      @default("Asia/Ho_Chi_Minh")
+  country        String?      @default("VN")
+
+  level          EnglishLevel @default(A2)
+  goal           LearningGoal @default(DAILY_CONVERSATION)
+
+  xpTotal        Int          @default(0)  @map("xp_total")
+  streakCount    Int          @default(0)  @map("streak_count")
+  lastStreakDate DateTime?                 @map("last_streak_date")
+  lastActiveAt   DateTime?                 @map("last_active_at")
+
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt      @map("updated_at")
+
+  conversations      Conversation[]
+  lessons            Lesson[]
+  vocabularyWords    VocabularyWord[]
+  speakingSessions   SpeakingSession[]
+  writingSubmissions WritingSubmission[]
+  progress           UserProgress[]
+  achievements       UserAchievement[]
+
+  @@map("users")
+}
+
+// ─────────────────────────────────────────────────────────────
+// CHAT
+// ─────────────────────────────────────────────────────────────
+
+model Conversation {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  title     String    @default("New conversation")
+  topic     String?
+
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt      @map("updated_at")
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  Message[]
+
+  // ✅ Sort "recent conversations" nhanh
+  @@index([userId, updatedAt(sort: Desc)])
+  @@map("conversations")
+}
+
+model Message {
+  id             String       @id @default(uuid()) @db.Uuid
+  conversationId String       @map("conversation_id") @db.Uuid
+  role           MessageRole
+  content        String       @db.Text
+
+  // null nếu role = ASSISTANT hoặc không có lỗi
+  // [{original, corrected, explanation, errorType}]
+  corrections    Json?
+
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  // ✅ Phân trang tin nhắn theo thứ tự thời gian
+  @@index([conversationId, createdAt(sort: Asc)])
+  @@map("messages")
+}
+
+// ─────────────────────────────────────────────────────────────
+// LESSONS
+// ─────────────────────────────────────────────────────────────
+
+model Lesson {
+  id          String       @id @default(uuid()) @db.Uuid
+  userId      String       @map("user_id") @db.Uuid
+  title       String
+  topic       String
+  level       EnglishLevel
+  durationMin Int          @default(20) @map("duration_min")
+
+  // { vocabulary: [...], dialogue: [...], quiz: [...] }
+  content     Json
+
+  // ✅ Bỏ isCompleted — completedAt != null đã đủ để biết đã hoàn thành
+  completedAt DateTime?    @map("completed_at")
+
+  // ✅ Đổi generatedAt → createdAt cho nhất quán
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([userId, topic])
+  // ✅ Lọc bài chưa hoàn thành: WHERE completed_at IS NULL
+  @@index([userId, completedAt])
+  @@map("lessons")
+}
+
+// ─────────────────────────────────────────────────────────────
+// VOCABULARY
+// ─────────────────────────────────────────────────────────────
+
+model VocabularyWord {
+  id              String       @id @default(uuid()) @db.Uuid
+  userId          String       @map("user_id") @db.Uuid
+
+  // ✅ Lưu chữ thường — áp dụng .toLowerCase() trước khi insert
+  // để tránh trùng "Persevere" và "persevere"
+  word            String
+
+  phonetic        String?
+  definition      String
+  exampleSentence String?      @map("example_sentence") @db.Text
+  partOfSpeech    String?      @map("part_of_speech")
+  level           EnglishLevel @default(B1)
+  status          VocabStatus  @default(NEW)
+
+  // SM-2 fields
+  easeFactor      Float        @default(2.5) @map("ease_factor")
+  interval        Int          @default(1)
+  repetitions     Int          @default(0)
+  nextReview      DateTime     @default(now()) @map("next_review")
+  lastReviewed    DateTime?    @map("last_reviewed")
+
+  // ✅ Dùng enum VocabSource thay vì String?
+  sourceType      VocabSource? @map("source_type")
+  sourceId        String?      @map("source_id") @db.Uuid
+
+  createdAt       DateTime     @default(now()) @map("created_at")
+
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, word])
+  @@index([userId, nextReview])
+  @@index([userId, status])
+  @@map("vocabulary_words")
+}
+
+// ─────────────────────────────────────────────────────────────
+// SPEAKING
+// ─────────────────────────────────────────────────────────────
+
+model SpeakingPrompt {
+  id        String       @id @default(uuid()) @db.Uuid
+  text      String       @db.Text
+  level     EnglishLevel
+  category  String?
+  isActive  Boolean      @default(true) @map("is_active")
+  createdAt DateTime     @default(now()) @map("created_at")
+
+  sessions  SpeakingSession[]
+
+  // ✅ Query prompt theo level + isActive cùng lúc
+  @@index([level, isActive])
+  @@map("speaking_prompts")
+}
+
+model SpeakingSession {
+  id          String          @id @default(uuid()) @db.Uuid
+  userId      String          @map("user_id") @db.Uuid
+  promptId    String?         @map("prompt_id") @db.Uuid
+
+  // ✅ nullable — user có thể tự nói không theo prompt
+  promptText  String?         @map("prompt_text") @db.Text
+
+  // Supabase Storage: audio-recordings/{userId}/{id}.webm
+  audioPath   String?         @map("audio_path")
+  transcript  String?         @db.Text
+
+  // {pronunciation, fluency, rhythm, clarity, overall} 0–100
+  scores      Json?
+  feedback    String?         @db.Text
+  durationSec Int?            @map("duration_sec")
+
+  createdAt   DateTime        @default(now()) @map("created_at")
+
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // ✅ onDelete: SetNull — xoá prompt không xoá luôn lịch sử session
+  prompt      SpeakingPrompt? @relation(fields: [promptId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("speaking_sessions")
+}
+
+// ─────────────────────────────────────────────────────────────
+// WRITING
+// ─────────────────────────────────────────────────────────────
+
+model WritingSubmission {
+  id          String         @id @default(uuid()) @db.Uuid
+  userId      String         @map("user_id") @db.Uuid
+  type        SubmissionType @default(GENERAL_ESSAY)
+  level       EnglishLevel   @default(B2)
+  content     String         @db.Text
+  wordCount   Int            @map("word_count")
+
+  // [{original, corrected, explanation, errorType, position}]
+  corrections Json?
+
+  // {grammar, vocabulary, coherence, style, overall} 0–100
+  scores      Json?
+  styleTips   String?        @map("style_tips") @db.Text
+
+  createdAt   DateTime       @default(now()) @map("created_at")
+
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("writing_submissions")
+}
+
+// ─────────────────────────────────────────────────────────────
+// USER PROGRESS
+// ─────────────────────────────────────────────────────────────
+
+model UserProgress {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  skill     Skill
+  score     Int      @default(0)
+
+  // ✅ Thêm createdAt — biết khi nào bắt đầu track skill này
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt      @map("updated_at")
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, skill])
+  @@map("user_progress")
+}
+
+// ─────────────────────────────────────────────────────────────
+// ACHIEVEMENTS
+// ─────────────────────────────────────────────────────────────
+
+model Achievement {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  description String
+  iconEmoji   String   @map("icon_emoji")
+  xpReward    Int      @default(0) @map("xp_reward")
+
+  // { type: "streak" | "words" | "sessions", threshold: 7 }
+  condition   Json
+
+  // ✅ Thêm sortOrder để hiển thị đúng thứ tự trong UI
+  sortOrder   Int      @default(0) @map("sort_order")
+
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  userAchievements UserAchievement[]
+
+  @@map("achievements")
+}
+
+model UserAchievement {
+  id            String      @id @default(uuid()) @db.Uuid
+  userId        String      @map("user_id") @db.Uuid
+  achievementId String      @map("achievement_id") @db.Uuid
+  unlockedAt    DateTime    @default(now()) @map("unlocked_at")
+
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement   Achievement @relation(fields: [achievementId], references: [id])
+
+  @@unique([userId, achievementId])
+  @@index([userId, unlockedAt(sort: Desc)])
+  @@map("user_achievements")
+}
